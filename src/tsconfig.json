@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "esnext", "module": "nodenext", "moduleResolution": "nodenext", "strict": true, "noEmit": true,
+    "types": ["node"], "lib": ["esnext", "dom"], "skipLibCheck": true, "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true, "verbatimModuleSyntax": true
+  },
+  "include": ["./**/*.ts", "../test/**/*.ts"]
+}

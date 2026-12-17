@@ -1,0 +1,28 @@
+{
+  "name": "tutkija",
+  "private": true,
+  "type": "module",
+  "description": "Reads a project, uses a running copy of it, and writes a map and findings into the project. Never changes its code.",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "tutkija": "src/run.ts"
+  },
+  "scripts": {
+    "check": "tsc -p src/tsconfig.json",
+    "test": "node --test 'test/*.test.ts'"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.8.0",
+    "@flue/runtime": "2.3.1",
+    "pg": "^8.16.0",
+    "playwright": "1.65.2",
+    "valibot": "^1.4.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "@types/pg": "^8.15.0",
+    "typescript": "^6.0.0"
+  }
+}
