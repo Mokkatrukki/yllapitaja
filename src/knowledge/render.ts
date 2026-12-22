@@ -14,9 +14,15 @@ export const openFindings = (k: Knowledge): Finding[] => k.findings.filter((f) =
 
 const head = (title: string, k: Knowledge) => { const r = k.runs.at(-1); return `# ${title}\n\nWritten by tutkija, a maintainer that runs on a language model. It reads the code and uses a running copy; it never changes\ncode. Made from \`knowledge.json\`: do not edit by hand.${r ? ` Last run ${r.at.slice(0, 16).replace('T', ' ')} UTC at commit ${r.commit.slice(0, 8)}, model ${r.model}${r.copyRunning ? '' : ', without a running copy'}.` : ''}\n`; };
 
+/** Which role opens which page, when there is more than one. Pages that all of them open are left out. */
+function access(k: Knowledge): string {
+  const list = (k.pages?.access ?? []).filter((a) => Object.values(a.opens).some((x) => !x)), roles = Object.keys(list[0]?.opens ?? {});
+  return list.length ? `\n## Who opens which page\n\nPages that only some roles open, asked by code:\n\n| page | ${roles.join(' | ')} |\n|---|${roles.map(() => '---|').join('')}\n${list.map((a) => `| ${cell(a.page)} | ${roles.map((r) => (a.opens[r] ? 'opens' : '')).join(' | ')} |`).join('\n')}\n` : '';
+}
+
 export function renderMap(name: string, k: Knowledge): string {
   const o = k.overview?.overview;
-  if (!o) return `${head(`${name}: map`, k)}\nNot drawn yet.\n`;
+  if (!o) return `${head(`${name}: map`, k)}\nNot drawn yet.\n${access(k)}`;
   const rules = k.sessions.flatMap((s) => (s.result?.rules ?? []).filter((r) => !k.parts.some((p) => p.rules.some((x) => x.id === r.id))));
   const broken = (id: string) => k.findings.filter((f) => f.status === 'open' && f.breaks === id).map((f) => f.id).join(', ');
   return `${head(`${name}: map`, k)}
@@ -36,7 +42,7 @@ ${o.parts.map((p, i) => `| O${i + 1} | ${cell(p.name)} | ${cell(p.does)} | ${p.f
 ## Main loop
 
 ${o.loop.map((s, i) => `${i + 1}. ${s.replace(/^\d+[.)]\s*/, '')}`).join('\n')}
-
+${access(k)}
 ## Actions
 
 | where | action | changes | sources |
@@ -88,7 +94,7 @@ export function renderFindings(name: string, k: Knowledge): string {
   const open = openFindings(k), closed = k.findings.filter((f) => f.status !== 'open'), owner = k.questions.filter((q) => q.status !== 'settled'), last = k.runs.at(-1);
   return `${head(`${name}: findings`, k)}
 A second session tried to refute each finding. *confirmed, observed*: made to happen in a running copy. *confirmed, proven*: followed
-in the code. *plausible*: only looks so. Look at the place yourself before you fix. After a fix:
+in the code. *plausible*: only looks so. What code saw on the pages needs no such check, and closes by itself when it is gone. Look at the place yourself before you fix. After a fix:
 
 \`\`\`sh
 node ${ME} <this project> --set M4 fixed "<commit>"     # or: wontfix "<why>", refuted "<why>"

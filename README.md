@@ -89,16 +89,32 @@ siivouksen valmiin ajon jälkeen. Projektin omaan kantaan tai kontteihin se ei k
    - Oma kehityspalvelin: `{ "type": "postgres", "env": "DATABASE_URL", "server": "TUTKIJA_PG" }`. Yhteysosoite annetaan
      ympäristömuuttujassa `TUTKIJA_PG`, ja tutkija luo palvelimelle oman kantansa.
 3. Lisää tietokannan luonti ja **testidata** kohtaan `copy.setup`. Tyhjästä sovelluksesta ei löydy juuri mitään.
-4. Lisää testitunnuksella kirjautuminen (`copy.login`), jos sivut vaativat sen.
+4. Lisää testitunnuksella kirjautuminen (`copy.login`), jos sivut vaativat sen. Muiden roolien tunnukset: `copy.roles`.
 5. Aja `--check` ja katso, että sivulla on sisältöä:
    `node src/run.ts <projekti> --tool request --input '{"method":"GET","path":"/"}'`
 
 Jos sovellus ajetaan yleensä Dockerissa, anna käynnistyskomennoksi se komento, jonka kontti lopulta ajaa, ei
 `docker compose up`. Esimerkit ja rajoitukset: [docs/running-copy.md](docs/running-copy.md) (englanniksi).
 
-**Rajaus:** sivut avataan HTTP-pyynnöillä, ei selaimella. Palvelimella tehdyt sivut ja rajapinnat näkyvät hyvin, mutta
-selaimessa rakentuvasta sivusta (esimerkiksi React ilman palvelinrenderöintiä) näkyy vain tyhjä pohja. Ulkoasua ja
-saavutettavuutta ei tarkisteta.
+### Sivujen tarkistus selaimella
+
+```sh
+node src/run.ts <projekti> --only pages    # ei tarvitse mallia eikä maksa mitään
+```
+
+Kun sovellus käynnistyy, tutkija käy sen sivut läpi oikealla selaimella puhelimen kokoisena. Tarkistuksen tekee tavallinen
+koodi, ei malli, ja se kuuluu myös koko ajoon. Se löytää:
+
+- saavutettavuusvirheet [axe-corella](https://github.com/dequelabs/axe-core) (WCAG A ja AA) ja kentät ilman kunnon nimeä
+- selaimen konsolin virheet ja epäonnistuneet pyynnöt
+- sivut, jotka ovat puhelimen näyttöä leveämpiä
+- mitkä sivut aukeavat millekin käyttäjäroolille (`copy.roles`) ja kirjautumattomalle
+
+Sama vika pitää tunnuksensa ajosta toiseen ja sulkeutuu itse, kun sitä ei enää näy. Axe löytää vain osan
+saavutettavuusongelmista: puhdas tulos ei todista, että sovellus täyttää vaatimukset.
+
+**Rajaus:** selaimella tehdään vain nämä tarkistukset. Mallin istunnot hakevat sivut HTTP-pyynnöillä, joten selaimessa
+rakentuvasta sivusta (esimerkiksi React ilman palvelinrenderöintiä) ne näkevät vain tyhjän pohjan ja koodin.
 
 **Varaa aikaa ja rahaa.** Ensimmäinen koko ajo voi kestää tunteja ja käyttää kymmeniä miljoonia syötetokeneita.
 Kustannuskattoa ei ole, joten aloita `--only`-valinnalla.
@@ -115,6 +131,12 @@ node src/run.ts --resume <ajo>                      # jatka keskeytynyttä ajoa
 
 Ajoa voi seurata tiedostosta `tulokset/<ajo>/loki.txt`. Lue löydöksen perustelu ja lähdekoodi ennen korjaamista:
 vahvistettukin löydös voi olla väärä tai sen korjausehdotus huono.
+
+### Levytila
+
+Tutkittavaan projektiin tulee vain `maintenance/`. Kopio, testikanta ja mallin keskustelut ovat ajon ajan tutkijan omassa
+kansiossa `tulokset/` ja voivat viedä satoja megatavuja. Valmis ajo poistaa ne, ja lokeista säilyy viisi uusinta ajoa
+projektia kohden. Keskeytynyt ajo jää talteen `--resume`-valintaa varten: jos et jatka sitä, poista sen kansio.
 
 ## Tietoturva ja yksityisyys
 

@@ -8,7 +8,7 @@ import { type Files, redact } from '../safety.ts';
 import type { Tool } from '../tools/reader.ts';
 import { badSource, DATA_RULE, type Desk, DURABILITY, fileOf, line, sources, tidied, tidySources, useSession } from './session.ts';
 
-export const KINDS = ['bug', 'security', 'slow', 'confusing', 'docs', 'structure', 'library', 'idea'] as const;
+export const KINDS = ['bug', 'security', 'slow', 'confusing', 'docs', 'structure', 'library', 'accessibility', 'idea'] as const;
 export const SEVERITIES = ['high', 'medium', 'low'] as const;
 export const Report = v.object({
   title: line('one sentence: what is wrong'),

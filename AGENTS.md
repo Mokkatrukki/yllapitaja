@@ -52,6 +52,7 @@ code that starts the server), not from memory:
 | `copy.health` | A page that answers without a login. |
 | `copy.database` | SQLite: `env` (the variable with the path) or `at` (a fixed path). Postgres: `env`, and `container` or `server`. |
 | `copy.login` | `path`, the fields of each form by their `name`, and `check`: a page that answers 200 only after the login. |
+| `copy.roles` | Test accounts of the other roles, each with a `role` name. Give `copy.login` a `role` too: the one who sees the most. |
 
 **To have the running application examined too, and not only the code, read [docs/running-copy.md](docs/running-copy.md)**:
 what tutkija does by itself, SQLite and Postgres, applications that run in Docker, and test data.
@@ -75,7 +76,10 @@ Correct the target or the machine. Never change the project's code to make the c
 
 ### 5. Run
 
-Start small with `--only docs`, read the result together with the person, then do the whole run in the background. What
+When there is a copy, begin with `--only pages`: it needs no model and shows at once whether the pages are there.
+
+Then a small run with the model, `--only docs`. Read the result together with the person, and then do the whole run in the
+background. What
 is ready can be read from `tulokset/<run>/loki.txt`; an interrupted run goes on with `--resume <run>`.
 
 It works when `loki.txt` ends with `ready:` and `<project>/maintenance/` has `map.md` and `findings.md`. Then tell the
@@ -90,6 +94,7 @@ node src/run.ts <project> --check      # checks, copy, data and login only; no m
 node src/run.ts <project> --readers    # no running copy: reading only
 node src/run.ts <project> --only docs,security      # only these lenses
 node src/run.ts <project> --only understand         # only the map: how each part works and its rules
+node src/run.ts <project> --only pages       # what code sees on the pages in a browser: axe, errors, access by role; no model
 node src/run.ts <project> --all        # examine also what has not changed since the last run
 node src/run.ts --resume <run>         # go on with an interrupted run
 node src/run.ts <project> --tool sql --input '{"query":"SELECT 1"}'   # one tool alone, no model
@@ -131,7 +136,8 @@ until it passes, then run. The fields are in `src/target.ts`. An example with SQ
 
 `tulokset/<run>/`: `loki.txt` (for people: every session's end, finding and verdict; ends with `ready:`, or `stopped:`
 and the reason), `events.jsonl` (turns, tool calls, tokens), `state.json` and `flue.db` (for `--resume`), `server.log` (the
-copy's output).
+copy's output). A finished run removes its copy, data and `flue.db`, and only the five newest runs of a project are kept: an
+interrupted run older than those cannot be resumed.
 
 Healthy: sessions end with a result, findings carry steps and file:line, most verdicts are confirmed. Tell the person
 about a session that does not finish, the same tool call again and again, a copy that does not start, or findings without
@@ -149,6 +155,7 @@ steps. Read the proof and the source before you fix: a confirmed finding can hav
 | `src/preflight.ts`, `src/model.ts`, `src/log.ts` | Checks with their fixes; the model; the logs. |
 | `src/tools/reader.ts`, `src/facts/`, `src/worker.ts` | The reader's tools. |
 | `src/agents/` | The sessions: `overview`, `understand`, `examine` (one lens), `check` (tries to refute). `session.ts` is what they share. |
+| `src/pages.ts` | What code sees on the pages: axe, console, access by role. |
 | `src/plan.ts` | Which sessions a run needs. |
 | `src/knowledge/` | `store.ts`: ids, statuses, merging runs. `render.ts`: `map.md` and `findings.md`. |
 | `skills/<lens>/SKILL.md` | What each lens looks for. A new lens is a new folder here and a line in `src/plan.ts`. |

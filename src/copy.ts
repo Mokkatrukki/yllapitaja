@@ -61,15 +61,26 @@ export class Jar {
 
 export interface Answer { status: number; location: string | null; type: string | null; body: string; ms: number }
 
+/** Nobody is logged in under this name. */
+export const VISITOR = 'visitor';
+type Login = Omit<NonNullable<CopyTarget['login']>, 'role'>;
+
 export class Copy {
   readonly origin: string;
   readonly jar = new Jar();
+  /** The main visitor and one for each other role. */
+  readonly jars = new Map<string, Jar>();
+  readonly main: string;
+  private readonly net: Net;
   private group: number | undefined;
   private exited = true;
-  private readonly net: Net;
   private readonly o: { dir: string; copy: string; port: number; target: CopyTarget; database: RunDatabase | undefined; started: (pid: number) => void };
-  constructor(o: Copy['o']) { this.o = o; this.origin = `http://localhost:${o.port}`; this.net = new Net(o.target.network === 'closed', o.port); }
-
+  constructor(o: Copy['o']) {
+    this.o = o; this.origin = `http://localhost:${o.port}`; this.main = o.target.login?.role ?? VISITOR; this.net = new Net(o.target.network === 'closed', o.port);
+    this.jars.set(this.main, this.jar); for (const r of o.target.roles) this.jars.set(r.role, new Jar());
+  }
+  /** The roles that can be tried, the main one first. Somebody who is not logged in is always one of them. */
+  get roles(): string[] { return [...new Set([...this.jars.keys(), VISITOR])]; }
   /** The server of the database, when it is on this machine: the closed network lets the copy reach it. */
   private databases(): { host: string; port: number }[] {
     const d = this.o.target.database; if (d?.type !== 'postgres') return [];
@@ -114,10 +125,10 @@ export class Copy {
   }
   async stop(): Promise<void> {
     const g = this.group; if (!g) return;
+    await this.net.shut();
     killGroup(g, 'SIGTERM');
     for (let i = 0; i < 50 && !this.exited; i++) await new Promise((d) => setTimeout(d, 100));
     killGroup(g); this.group = undefined;
-    await this.net.shut();
     for (let i = 0; i < 50 && (await portTaken(this.o.port)); i++) await new Promise((d) => setTimeout(d, 100));
   }
   /** After the last stop: the folder of the closed network goes too. */
@@ -125,7 +136,7 @@ export class Copy {
   /** Puts the data back to a snapshot and starts again. */
   async reset(snapshot: string): Promise<void> {
     await this.stop(); await this.o.database?.restore(snapshot); await this.start();
-    const at = this.visitor(snapshot); if (existsSync(at)) this.jar.load(JSON.parse(readFileSync(at, 'utf8')));
+    const at = this.visitor(snapshot); if (existsSync(at)) for (const [role, all] of Object.entries(JSON.parse(readFileSync(at, 'utf8')) as Record<string, [string, string][]>)) this.jars.get(role)?.load(all);
   }
   private visitor(snapshot: string) { return join(this.o.dir, 'data', `${snapshot}.cookies.json`); }
   /** Saves the data and the visitor's cookies. Postgres needs the copy stopped, SQLite does not. */
@@ -133,37 +144,42 @@ export class Copy {
     if (!this.o.database) return;
     const stop = this.o.target.database?.type === 'postgres' && this.group !== undefined;
     if (stop) await this.stop();
-    await this.o.database.save(snapshot); mkdirSync(join(this.o.dir, 'data'), { recursive: true }); writeFileSync(this.visitor(snapshot), JSON.stringify(this.jar));
+    await this.o.database.save(snapshot); mkdirSync(join(this.o.dir, 'data'), { recursive: true }); writeFileSync(this.visitor(snapshot), JSON.stringify(Object.fromEntries(this.jars)));
     if (stop) await this.start();
   }
-  async loggedIn(): Promise<boolean> { const l = this.o.target.login; return !l || (await this.ask('GET', l.check)).status === 200; }
+  private logins(): (Login & { role: string })[] { const { login, roles } = this.o.target; return login ? [login, ...roles] : []; }
+  async loggedIn(): Promise<boolean> {
+    for (const l of this.logins()) if ((await this.ask('GET', l.check, undefined, 60_000, l.role)).status !== 200) return false;
+    return true;
+  }
 
-  /** Logs in with a browser, as the target says, and keeps the cookies for `ask`. */
-  async login(browser: Browser): Promise<void> {
-    const login = this.o.target.login; if (!login) return;
+  /** Logs every role in with a browser, as the target says, and keeps their cookies. */
+  async login(browser: Browser): Promise<void> { for (const l of this.logins()) await this.loginAs(browser, l, this.jars.get(l.role)!); }
+  private async loginAs(browser: Browser, login: Login & { role: string }, jar: Jar): Promise<void> {
+    const who = this.o.target.roles.length ? `login (${login.role})` : 'login';
     const context = await browser.newContext(); await stayHome(context, this.origin);
     try {
       const page = await context.newPage(); page.setDefaultTimeout(10_000);
       await page.goto(this.origin + login.path);
       for (const [i, fields] of login.steps.entries()) {
         let last;
-        for (const [name, value] of Object.entries(fields)) { last = page.locator(`[name="${name.replace(/["\\]/g, '\\$&')}"]`).first(); await last.fill(value).catch(() => { throw new Error(`login, form ${i + 1}: there is no field "${name}" at ${page.url().replace(this.origin, '')}`); }); }
-        await Promise.all([page.waitForEvent('framenavigated'), last!.press('Enter')]).catch(() => { throw new Error(`login, form ${i + 1}: nothing happened after Enter`); });
+        for (const [name, value] of Object.entries(fields)) { last = page.locator(`[name="${name.replace(/["\\]/g, '\\$&')}"]`).first(); await last.fill(value).catch(() => { throw new Error(`${who}, form ${i + 1}: there is no field "${name}" at ${page.url().replace(this.origin, '')}`); }); }
+        await Promise.all([page.waitForEvent('framenavigated'), last!.press('Enter')]).catch(() => { throw new Error(`${who}, form ${i + 1}: nothing happened after Enter`); });
         await page.waitForLoadState('domcontentloaded');
       }
-      for (const c of await context.cookies()) this.jar.set(c.name, c.value);
+      jar.load((await context.cookies()).map((c) => [c.name, c.value]));
     } finally { await context.close(); }
-    const r = await this.ask('GET', login.check);
-    if (r.status !== 200) throw new Error(`login: ${login.check} answers ${r.status}${r.location ? ` and leads to ${r.location}` : ''} after the login`);
+    const r = await this.ask('GET', login.check, undefined, 60_000, login.role);
+    if (r.status !== 200) throw new Error(`${who}: ${login.check} answers ${r.status}${r.location ? ` and leads to ${r.location}` : ''} after the login`);
   }
 
   /** One request to the copy; addresses elsewhere are refused and redirects are not followed. */
-  async ask(method: 'GET' | 'POST', path: string, form?: string, timeoutMs = 60_000): Promise<Answer> {
+  async ask(method: 'GET' | 'POST', path: string, form?: string, timeoutMs = 60_000, role = this.main): Promise<Answer> {
     const u = new URL(path, this.origin);
     if (u.origin !== this.origin) throw new Error('only addresses of this application: start the path with /');
-    const t = performance.now(), cookie = this.jar.header();
+    const t = performance.now(), jar = this.jars.get(role) ?? new Jar(), cookie = jar.header();
     const r = await fetch(u, { method, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs), headers: cookie ? { cookie } : {}, ...(method === 'POST' ? { body: new URLSearchParams(form ?? '') } : {}) });
-    const body = await r.text(); this.jar.take(r.headers.getSetCookie());
+    const body = await r.text(); jar.take(r.headers.getSetCookie());
     return { status: r.status, location: r.headers.get('location'), type: r.headers.get('content-type'), body, ms: performance.now() - t };
   }
 }

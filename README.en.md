@@ -31,6 +31,9 @@ node src/run.ts <project> --list       # the open findings
 node src/run.ts <project> --set M4 fixed "<commit>"
 ```
 
+`--only pages` goes through the pages in a browser without a model: accessibility (axe-core), console errors, pages wider
+than a phone, and which role opens what.
+
 The first run examines everything: it can take hours and tens of millions of input tokens, most of them repeated from
 turn to turn. There is no cost limit: start with `--only`. Later runs examine only what has changed.
 

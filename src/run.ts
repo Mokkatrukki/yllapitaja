@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { type AgentReply, type DispatchReceipt, init } from '@flue/runtime';
 import { sqlite, start } from '@flue/runtime/node';
 import type { Browser } from 'playwright';
-import { alike, type Checked, hashes, loadKnowledge, mergeFindings, mergeQuestions, rulesOf, setPart, testRules, type RunFinding, same, saveKnowledge, setStatus, unchanged } from './knowledge/store.ts';
+import { alike, type Checked, goneFromPages, hashes, type Knowledge, loadKnowledge, mergeFindings, mergeQuestions, rulesOf, setPart, testRules, type RunFinding, same, saveKnowledge, setStatus, unchanged } from './knowledge/store.ts';
 import { openFindings, writeDocuments } from './knowledge/render.ts';
 import { checkAgent, type CheckTask } from './agents/check.ts';
 import { examineAgent, type ExamineTask, type Examined, type Report } from './agents/examine.ts';
@@ -20,6 +20,7 @@ import { writeDraft } from './draft.ts';
 import { type Log, openLog, watch } from './log.ts';
 import { modelConfig, provider } from './model.ts';
 import { areas, followups, partText, plan, type Planned, shortMap, stale } from './plan.ts';
+import { access, crawl, lineOf, pattern, type Trouble, Troubles, unlinked, wholePages } from './pages.ts';
 import { preflight, showCheck } from './preflight.ts';
 import { Files, redact } from './safety.ts';
 import { loadTarget, parseTarget, type Target, targetPath } from './target.ts';
@@ -32,14 +33,23 @@ tutkija <project> --tool <name> [--input '{"path":"README.md"}']   one tool alon
 tutkija <project> --set M4 fixed "<commit>"   mark a finding: open, fixed, wontfix, refuted, intended, gone
 tutkija <project> --list               the open findings
 tutkija <project> --only part,docs     only these lenses (see skills/); --only understand draws the map and looks for no faults
+tutkija <project> --only pages         only what code sees on the pages in a browser: accessibility, errors, access by role. No model
 tutkija <project> --all                examine also what has not changed since the last run
 tutkija --resume <run>                 go on with a run that was interrupted (the name of its folder in tulokset/)
 --keep                                 keep the copy and its data after the run`;
 
 const RESULTS = join(dirname(fileURLToPath(import.meta.url)), '..', 'tulokset');
 
+/** Results of a project's runs that are kept; the knowledge itself is in the project. Older ones are removed. */
+const KEEP = 5;
+function prune(id: string): void {
+  const name = id.replace(/-\d{8}-\d{6}$/, '');
+  const runs = readdirSync(RESULTS).filter((d) => d.startsWith(`${name}-`) && /^\d{8}-\d{6}$/.test(d.slice(name.length + 1))).sort();
+  for (const old of runs.slice(0, -KEEP)) rmSync(join(RESULTS, old), { recursive: true, force: true });
+}
+
 /** What a run remembers, so that another process can go on with it. */
-interface State { id: string; project: string; commit: string; dirty: number; at: string; port: number; model: string; copyRunning: boolean; group?: number; only?: string[]; all?: boolean; plan?: Planned[]; skipped?: string[]; followups?: Planned[]; /** How many hints there were when the follow-ups were planned. */ hints?: number; tasks: Record<string, { receipt?: DispatchReceipt; status: 'open' | 'done' | 'failed' }>; ready?: boolean; merged?: boolean }
+interface State { id: string; project: string; commit: string; dirty: number; at: string; port: number; model: string; copyRunning: boolean; group?: number; only?: string[]; all?: boolean; plan?: Planned[]; skipped?: string[]; followups?: Planned[]; /** How many hints there were when the follow-ups were planned. */ hints?: number; /** The pages have been gone through. */ pages?: boolean; tasks: Record<string, { receipt?: DispatchReceipt; status: 'open' | 'done' | 'failed' }>; ready?: boolean; merged?: boolean }
 
 class Problem extends Error {}
 
@@ -77,7 +87,7 @@ async function main(): Promise<number> {
     const at = new Date(), stamp = at.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
     const git = await commitOf(loaded.project);
     state = { id: `${target.name}-${stamp}`, project: loaded.project, commit: git.commit, dirty: git.dirty, at: at.toISOString(), port: Number(process.env.TUTKIJA_PORT ?? 8151), model: modelConfig().id, copyRunning: Boolean(target.copy) && !o.readers, tasks: {}, ...(o.only ? { only: o.only.split(',') } : {}), ...(o.all ? { all: true } : {}) };
-    for (const l of state.only ?? []) if (l !== 'understand' && !existsSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', l))) throw new Problem(`there is no lens ${l}`);
+    for (const l of state.only ?? []) if (!['understand', 'pages'].includes(l) && !existsSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', l))) throw new Problem(`there is no lens ${l}: see the folders of skills/`);
     dir = join(RESULTS, state.id); mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'target.json'), JSON.stringify(target, null, 2)); saveState(dir, state);
   }
@@ -89,7 +99,7 @@ async function main(): Promise<number> {
 
   let finished = false;
   try {
-    await run.prepare(Boolean(o.resume), !o.check && !o.tool);
+    await run.prepare(Boolean(o.resume), !o.check && !o.tool && state.only?.join() !== 'pages');
     if (o.tool) {
       const t = run.tools().find((x) => x.name === o.tool);
       if (!t) throw new Problem(`no tool ${o.tool}. There are: ${run.tools().map((x) => x.name).join(', ')}`);
@@ -149,7 +159,7 @@ class Run {
           await this.copy!.reset('ready'); if (await this.copy!.loggedIn()) return 'the saved one';
           await this.copy!.reset('start'); await this.copy!.login(this.browser);
         }
-        return `${target.copy!.login!.check} opens`;
+        return [target.copy!.login!, ...target.copy!.roles].map((l) => `${target.copy!.roles.length ? `${l.role}: ` : ''}${l.check} opens`).join(', ');
       });
     }
     if (fresh) await this.copy?.save('ready');
@@ -169,7 +179,41 @@ class Run {
     if (!(await this.copy.loggedIn())) { await this.copy.reset('start'); await this.copy.login(this.browser!); }
   }
 
+  private readonly troubles = new Troubles();
+  /** What code sees by itself on the pages of every role. Takes seconds and no model. */
+  private async pages(k: Knowledge): Promise<void> {
+    const { state, log, target } = this, copy = this.copy!;
+    if (state.pages) { this.troubles.load(this.read<Trouble[]>('troubles.json', [])); return; }
+    this.browser ??= await (await import('playwright')).chromium.launch(); await this.clean('ready');
+    const t = Date.now(), logins = target.copy!.login ? [target.copy!.login, ...target.copy!.roles] : [], seen = await crawl(this.browser, copy, (role) => [...logins.filter((l) => l.role === role).map((l) => l.check), ...target.copy!.pages], this.troubles), list = await access(copy, seen);
+    k.pages = { at: state.at, seen: [...seen.values()], access: list, troubles: [] };
+    this.write('pages.json', k.pages); this.write('troubles.json', [...this.troubles.all.values()]); state.pages = true; saveState(this.dir, state);
+    log(`pages: ${seen.size} pages as ${copy.roles.join(', ')}, ${this.troubles.all.size} kinds of faults seen by code, ${Math.round((Date.now() - t) / 1000)} s`);
+  }
+  /** What code saw, as findings. `complete`: the pages were gone through, so what is not seen any more is gone. */
+  private machineFindings(k: Knowledge, complete: boolean): void {
+    const all = [...this.troubles.all.values()]; let n = 100_000;
+    const found = all.map((t): RunFinding => {
+      const where = [...new Set(t.places.map((p) => pattern(p.page)))], lines = [...new Set(t.places.map((p) => (p.html ? lineOf(this.files, p.html) : undefined)).filter((x) => x !== undefined))].slice(0, 5);
+      const sources = lines.length ? lines : where.slice(0, 5).map((p) => `page:${p}`);
+      const steps = t.places.slice(0, 6).map((p) => `as ${p.role} at ${p.page}${p.after && !p.after.startsWith('opened') ? ` after: ${p.after}` : ''}${p.html ? `: ${p.html.slice(0, 160)}` : ''}${p.detail ? ` (${p.detail.slice(0, 200)})` : ''}`).join('\n');
+      const proof = `Seen by code in the running copy, not by a model: ${t.places.length} place${t.places.length > 1 ? 's' : ''} on ${where.length} page${where.length > 1 ? 's' : ''}: ${where.slice(0, 12).join(', ')}.`;
+      return { title: redact(t.title), kind: t.kind, severity: t.severity, sources, quote: '', steps: redact(steps), expected: t.expected, actual: redact(t.places[0]!.detail ?? t.title), proposal: t.proposal, n: n++, lens: 'pages', session: 'pages', machine: t.key, check: { verdict: 'confirmed', evidence: 'observed', severity: t.severity, proof, sources } };
+    });
+    const before = new Set(k.findings.map((f) => f.id));
+    mergeFindings(k, found, this.state.at, this.files);
+    if (complete) { const seen = wholePages(k.pages?.seen ?? []); goneFromPages(k, new Set(all.map((t) => t.key)), (f) => { const was = [...f.steps.matchAll(/^as .+? at (\/\S*)( after: )?/gm)]; return was.length > 0 && was.every((m) => !m[2] && seen.has(pattern(m[1]!.replace(/:$/, '')))); }, this.state.at); }
+    if (k.pages) k.pages.troubles = JSON.parse(redact(JSON.stringify(all))) as Trouble[];
+    this.log(`pages: ${found.length} findings by code, ${k.findings.filter((f) => f.machine && !before.has(f.id)).length} new`);
+  }
+
   async sessions(): Promise<void> {
+    if (this.state.only?.join() === 'pages') {
+      if (!this.copy) throw new Problem('pages needs a running copy: add copy to maintenance/tutkija.json');
+      const { state } = this, k = loadKnowledge(state.project); await this.pages(k); this.machineFindings(k, true);
+      k.runs.push({ id: state.id, at: state.at, commit: state.commit, model: 'none', copyRunning: true, sessions: ['pages'], skipped: [], failed: [] });
+      saveKnowledge(state.project, k); writeDocuments(state.project, this.target.name, k); state.merged = true; saveState(this.dir, state); prune(state.id); this.log(`ready: ${join(state.project, 'maintenance', 'findings.md')}`); return;
+    }
     const { state, dir, log, target } = this, model = modelConfig(), budget = target.budget, k = loadKnowledge(state.project);
     const found = this.read<RunFinding[]>('findings.json', []), examined = this.read<Record<string, Examined>>('sessions.json', {});
     const hints = this.read<(Hint & { session: string })[]>('hints.json', []);
@@ -244,12 +288,18 @@ class Run {
       }
       if (!state.merged) { const now = loadKnowledge(state.project); k.findings = now.findings; saveKnowledge(state.project, k); writeDocuments(state.project, target.name, k); }
 
+      if (this.copy && (!state.only || state.only.includes('pages'))) {
+        await this.pages(k).catch((e) => log(`pages: failed: ${(e as Error).message}`));
+        // A role that opens a page no link leads it to is for a person or a session to judge, not for code.
+        if (!hints.some((h) => h.session === 'pages')) { for (const u of unlinked(this.read<NonNullable<Knowledge['pages']>>('pages.json', { at: '', seen: [], access: [], troubles: [] }).access)) hints.push({ kind: 'fault', session: 'pages', what: `The role "${u.role}" opens pages that no link leads it to and that were found only as ${u.found.join(' and ')}: ${u.pages.slice(0, 12).join(', ')}`, why: 'code asked for every page as every role; whether this role may see them is not known', sources: u.pages.slice(0, 3).map((p) => `page:${p}`) }); this.write('hints.json', hints); }
+      }
+
       // 2. Plan, printed before it is done.
       if (!state.plan) {
         const whole = plan(this.files, target, k, Boolean(this.copy)).filter((p) => !state.only || state.only.includes(p.lens));
         state.plan = whole.filter((p) => state.all || stale(k, p)); state.skipped = whole.filter((p) => !state.plan!.includes(p)).map((p) => p.key);
         // Findings of earlier runs whose files have changed are checked again: still there, or gone?
-        for (const f of k.findings) if (['open', 'fixed'].includes(f.status) && (!f.check || !unchanged(f.files, hashes(this.files, f.sources.map(fileOf))))) {
+        for (const f of k.findings) if (!f.machine && ['open', 'fixed'].includes(f.status) && (!f.check || !unchanged(f.files, hashes(this.files, f.sources.map(fileOf))))) {
           const { id, status, check: _c, files: _f, first: _a, last: _l, seen: _s, history: _h, ...r } = f;
           found.push({ ...r, n: found.length + 1, session: `${id}, ${status}`, kept: id });
         }
@@ -269,7 +319,7 @@ class Run {
       };
       for (const [i, p] of state.plan.entries()) await one(`x${String(i + 1).padStart(2, '0')}-${p.lens}`, p);
       // When only the map is wanted, what was noticed waits as a question for the next run.
-      const mapOnly = state.only?.every((l) => l === 'understand') ?? false;
+      const mapOnly = state.only?.every((l) => ['understand', 'pages'].includes(l)) ?? false;
       state.followups ??= mapOnly ? [] : followups([...Object.entries(examined).filter(([n]) => n.startsWith('x')).flatMap(([, r]) => r.suspicions), ...hints.filter((h) => h.kind === 'fault')], found); state.hints ??= mapOnly ? 0 : hints.length; saveState(dir, state);
       if (state.followups.length) log(`following up ${state.followups.length} groups of suspicions`);
       for (const [i, p] of state.followups.entries()) await one(`y${String(i + 1).padStart(2, '0')}-followup`, p);
@@ -292,6 +342,7 @@ class Run {
       // Somebody may have marked findings while this ran: their marks are the newest.
       k.findings = loadKnowledge(state.project).findings;
       mergeFindings(k, found, state.at, this.files);
+      if (state.pages) this.machineFindings(k, true);
       for (const [i, p] of state.plan.entries()) {
         const result = examined[`x${String(i + 1).padStart(2, '0')}-${p.lens}`]; if (!result) continue;
         for (const a of result.answers ?? []) { const q = k.questions.find((x) => x.id === a.id); if (q) { q.status = a.settled; q.answer = a.answer; q.sources = a.sources; } }
@@ -312,7 +363,11 @@ class Run {
       const by = (v: string) => found.filter((f) => f.check?.verdict === v).length;
       log(`findings: ${found.length}: confirmed ${by('confirmed')}, plausible ${by('plausible')}, intended ${by('intended')}, refuted ${by('refuted')}, unclear ${by('unclear')}${failed.length ? `. Did not finish: ${failed.join(', ')}` : ''}`);
       log(`ready: ${join(state.project, 'maintenance', 'findings.md')}`);
-    } finally { state.merged ??= false; saveState(dir, state); await flue.stop(); }
+    } finally {
+      state.merged ??= false; saveState(dir, state); await flue.stop();
+      // The conversations of the model are kept only to go on with an interrupted run: a finished one does not need them.
+      if (state.merged) { for (const x of ['', '-wal', '-shm']) rmSync(join(dir, `flue.db${x}`), { force: true }); prune(state.id); }
+    }
   }
   /** Stops the copy. `clean` also removes it and its data; without it the run can go on later. */
   async close(clean: boolean): Promise<void> {

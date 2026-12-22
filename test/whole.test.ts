@@ -52,6 +52,8 @@ test('a run tests the rules of the map and brings a checked finding', async () =
   assert.match(asked.find((a) => a.kind === 'examine')!.body, /careful: the limit is also in the read me/);
   assert.ok(asked.some((a) => a.body.includes('S1, S2, S3 are missing'))); assert.match(asked.find((a) => a.kind === 'check')!.body, /S1: ten orders are shown/);
   assert.deepEqual(book().findings.map((f) => [f.id, f.status, f.breaks]), [['M1', 'open', 'S1'], ['M2', 'open', 'S1']]);
+  // The model's conversations are large and only an interrupted run needs them.
+  const last = readdirSync(runs).filter((d) => d.startsWith('wholeapp-')).sort().at(-1)!; assert.deepEqual(readdirSync(join(runs, last)).filter((x) => x.startsWith('flue.db')), []); assert.ok(readdirSync(join(runs, last)).includes('loki.txt'));
   assert.ok(book().findings.every((f) => f.check)); assert.match(out, /following up 1/);
   assert.deepEqual(book().questions.map((q) => q.question), ['visitor addresses are written to the log', 'dates may be wrong in winter']);
   assert.match(read('map.md'), /\| S1 \| ten orders are shown \| document \| no \(M1, M2\) \|/); assert.match(read('findings.md'), /The proposal has a problem:\*\* the test needs/);
@@ -62,4 +64,10 @@ test('after a fix the finding is checked again', async () => {
   verdict = 'refuted'; await tutkija('--readers', '--only', 'part');
   assert.equal(book().findings[0]!.status, 'fixed'); assert.match(book().findings[0]!.history.at(-1)!.what, /the problem is gone/);
   assert.deepEqual(book().parts.flatMap((p) => p.rules).map((r) => r.id), ['S1', 'S2', 'S3']);
+});
+test('with a running copy the pages are gone through in the same run, and their findings need no checker', async () => {
+  put('src/server.cjs', "require('node:http').createServer((q,r)=>{r.setHeader('content-type','text/html');r.end('<!doctype html><html lang=en><title>t</title><main><h1>Orders</h1><img src=data:, class=order-picture></main>')}).listen(process.env.PORT)\n"); await git('add', '-A'); await git('commit', '-qm', 'z');
+  put('maintenance/tutkija.json', JSON.stringify({ name: 'wholeapp', about: 'Orders.', copy: { start: ['node', 'src/server.cjs'], network: 'open' } }));
+  const out = await tutkija('--only', 'pages,part'), f = book().findings.find((x) => x.machine === 'axe:image-alt')!;
+  assert.ok(f, out); assert.equal(f.status, 'open'); assert.ok(!asked.some((a) => a.kind === 'check' && a.body.includes('axe: image-alt'))); assert.ok(kinds().includes('overview'));
 });

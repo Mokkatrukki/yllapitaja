@@ -21,6 +21,8 @@
 3. **Overview**: what the application is for, its parts, actions and main loop.
 4. **Understand**, one session for each part: its job, how it works, its data, its rules `S1, S2, ...`. The map is written
    into the project now, before the findings.
+   When there is a running copy, code then goes through its pages in a browser as every role (`src/pages.ts`). What it finds
+   needs no checker: the key of the rule is the identity of the finding, and it closes when it is not seen any more.
 5. **Examine**: a `part` session tests the rules of each part; each other lens in `skills/` has a session of its own.
 6. **Follow-ups**: what the sessions suspected or noticed on the way but did not settle.
 7. **Check**: a fresh session for each finding. It returns a verdict and the class of its evidence (`observed`, `proven`,
@@ -56,7 +58,7 @@ with `--resume`. Its documents come with the package: `node_modules/@flue/runtim
 
 ## Not built
 
-- Sessions that use the application through a browser as a person would. The fields `person` and `fixtures` of the target
+- Sessions of the model that use the application through a browser as a person would. The fields `person` and `fixtures` of the target
   wait for them.
 - The map is checked only by the examiners who test its rules.
 - Findings are not grouped by root cause.

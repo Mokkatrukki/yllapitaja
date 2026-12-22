@@ -97,11 +97,32 @@ The programs it needs (node, python, ...) must be installed on this machine. Wha
 
 ## What "examines the pages" means
 
-The sessions open pages with plain HTTP requests, not in a browser. They see the status, the text or HTML, the redirect
-and the time.
+**Code goes through the pages in a real browser**, at the size of a phone: `--only pages`, and in every whole run. It needs
+no model. It follows the links from `/`, from the `check` page of each login and from `copy.pages`, as every role, and
+reports:
 
-- **Pages made on the server and APIs** are seen well.
-- **Pages made in the browser** (React, Vue and others without server rendering) look empty: only the first HTML is seen.
-  Their code is read, and their API can be tried.
-- What a page looks like, its width on a phone, accessibility and errors in the browser's console are not examined.
-- One login is used, so the application is seen through one role.
+- accessibility faults (axe-core, WCAG A and AA) and fields that have only a placeholder as their name;
+- errors in the console and requests of the page that fail;
+- pages wider than the screen;
+- which role opens which page (in `map.md`). Somebody who has not logged in is always one role, `visitor`.
+
+Other roles get test accounts of their own, made in `setup`:
+
+```json
+"login": { "role": "admin", "path": "/login", "steps": [{ "username": "admin", "password": "test" }], "check": "/admin" },
+"roles": [{ "role": "customer", "path": "/login", "steps": [{ "username": "anna", "password": "test" }], "check": "/orders" }],
+"pages": ["/reports/yearly"]
+```
+
+These findings are closed by code when they are no longer seen. A clean result does not prove that the application is
+accessible: axe finds only a part of the problems. At most 40 pages for each role, and a few of each kind.
+
+**The sessions of the model use plain HTTP requests**, as the main role. They see the status, the text or HTML, the
+redirect and the time.
+
+- Pages made on the server and APIs are seen well.
+- Of pages made in the browser (React, Vue and others without server rendering) the model sees only the first HTML. It reads
+  their code and tries their API; the browser checks above see them as they are.
+- Addresses that differ only after `#` are one page. An application whose server gives the same HTML for every address is
+  left out of the table of who opens what.
+- Nobody judges what a page looks like.

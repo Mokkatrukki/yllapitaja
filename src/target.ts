@@ -10,6 +10,9 @@ const inner = v.pipe(text, v.check((p) => !isAbsolute(p) && !normalize(p).starts
 const command = v.pipe(v.array(text), v.minLength(1));
 /** What `hide` takes: hidden paths are removed from the copy, so none may be the copy itself or lie outside it. */
 const hidePath = v.pipe(inner, v.check((p) => !['.', './'].includes(normalize(p)), 'must be a path inside the project, not the project itself'));
+/** How one visitor logs in: the address of the form, the fields of each form in a row, and a page that only they see. */
+const Login = { path: v.pipe(text, v.startsWith('/')), steps: v.pipe(v.array(v.pipe(v.record(v.string(), v.string()), v.minEntries(1, 'a form needs at least one field'))), v.minLength(1)), check: v.pipe(text, v.startsWith('/')) };
+const role = v.pipe(text, v.regex(/^[\p{L}\d][\p{L}\d _-]*$/u, 'must be letters, digits, spaces, - and _'));
 const envName = v.pipe(text, v.regex(/^[A-Za-z_]\w*$/, 'must be the name of an environment variable'));
 
 const Sqlite = v.strictObject({
@@ -49,18 +52,17 @@ export const TargetSchema = v.strictObject({
     port: v.optional(envName, 'PORT'),
     env: v.optional(v.record(envName, v.string()), {}),
     health: v.optional(v.pipe(text, v.startsWith('/')), '/'),
+    /** Pages that no link leads to, for the checks that code makes on pages: for example /team/Ajax%20P20. */
+    pages: v.optional(v.array(v.pipe(text, v.startsWith('/'))), []),
     /** Files git does not have but the application needs: test data, generated files. */
     files: v.optional(v.array(v.strictObject({ from: inner, to: inner })), []),
     /** Commands run once in the copy before the start: build, migrate, seed. */
     setup: v.optional(v.array(command), []),
     database: v.optional(v.variant('type', [Sqlite, Postgres])),
-    login: v.optional(v.strictObject({
-      path: v.pipe(text, v.startsWith('/')),
-      /** One entry for each form in a row: the fields by name. */
-      steps: v.pipe(v.array(v.pipe(v.record(v.string(), v.string()), v.minEntries(1, 'a form needs at least one field'))), v.minLength(1)),
-      /** A page that only a logged in user sees. */
-      check: v.pipe(text, v.startsWith('/')),
-    })),
+    /** The main visitor: the one who sees the most. `role` is the name of their role. */
+    login: v.optional(v.strictObject({ role: v.optional(role, 'user'), ...Login })),
+    /** Test accounts of the other roles, for the checks that code makes on pages. */
+    roles: v.optional(v.array(v.strictObject({ role, ...Login })), []),
     /** closed: the copy reaches nothing but its database. open: only when its test settings send nothing to anybody. */
     network: v.optional(v.picklist(['closed', 'open']), 'closed'),
   })),
@@ -84,6 +86,11 @@ export function parseTarget(json: string): Target {
   try { data = JSON.parse(json); } catch (e) { throw new Error(`tutkija.json is not valid JSON: ${(e as Error).message}`); }
   const r = v.safeParse(TargetSchema, data);
   if (!r.success) throw new Error(`tutkija.json:\n${r.issues.map((i) => `- ${v.getDotPath(i) ?? 'the file'}: ${i.message}`).join('\n')}`);
+  const names = [r.output.copy?.login?.role, ...(r.output.copy?.roles ?? []).map((x) => x.role)].filter(Boolean);
+  if (new Set(names).size !== names.length) throw new Error('tutkija.json: two logins have the same role');
+  // The cookies of a login by this name would take the place of the one who has not logged in.
+  if (names.includes('visitor')) throw new Error('tutkija.json: "visitor" is somebody who has not logged in: give the login another role');
+  if (r.output.copy?.roles.length && !r.output.copy.login) throw new Error('tutkija.json: copy.roles needs copy.login, the main visitor');
   const db = r.output.copy?.database;
   if (db?.type === 'sqlite' && !db.env === !db.at) throw new Error('tutkija.json: copy.database needs either env or at');
   if (db?.type === 'postgres' && !db.server === !db.container) throw new Error('tutkija.json: copy.database needs either server or container');
