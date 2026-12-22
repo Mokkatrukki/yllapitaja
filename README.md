@@ -72,6 +72,34 @@ node src/run.ts <projekti>               # 5. koko ajo
 Asetustiedoston esimerkki on [AGENTS.md](AGENTS.md):ssä ja kaikki kentät tiedostossa `src/target.ts`. Jos sovellusta ei
 voi tai halua käynnistää, lisää `--readers`: silloin tutkija vain lukee.
 
+### Jotta tutkija tutkii myös käynnissä olevan sovelluksen
+
+Pelkkä koodin lukeminen onnistuu aina. Kun asetuksissa on lisäksi osio `copy`, tutkija käynnistää sovelluksen, avaa sen
+sivuja, lähettää lomakkeita, mittaa nopeutta ja katsoo testitietokantaa.
+
+**Tutkija tekee itse:** kopion viimeisimmästä commitista, oman tyhjän tietokannan, tarvittaessa Postgres-kontin sekä
+siivouksen valmiin ajon jälkeen. Projektin omaan kantaan tai kontteihin se ei koske.
+
+**Sinä (tai agenttisi) teet:**
+
+1. Kerro käynnistyskomento (`copy.start`) ja testiarvot ympäristömuuttujille (`copy.env`).
+2. Valitse tietokanta (`copy.database`):
+   - SQLite: `{ "type": "sqlite", "env": "DATABASE_PATH" }`
+   - Postgres kontissa: `{ "type": "postgres", "env": "DATABASE_URL", "container": "postgres:16" }`. Tarvitset Dockerin.
+   - Oma kehityspalvelin: `{ "type": "postgres", "env": "DATABASE_URL", "server": "TUTKIJA_PG" }`. Yhteysosoite annetaan
+     ympäristömuuttujassa `TUTKIJA_PG`, ja tutkija luo palvelimelle oman kantansa.
+3. Lisää tietokannan luonti ja **testidata** kohtaan `copy.setup`. Tyhjästä sovelluksesta ei löydy juuri mitään.
+4. Lisää testitunnuksella kirjautuminen (`copy.login`), jos sivut vaativat sen.
+5. Aja `--check` ja katso, että sivulla on sisältöä:
+   `node src/run.ts <projekti> --tool request --input '{"method":"GET","path":"/"}'`
+
+Jos sovellus ajetaan yleensä Dockerissa, anna käynnistyskomennoksi se komento, jonka kontti lopulta ajaa, ei
+`docker compose up`. Esimerkit ja rajoitukset: [docs/running-copy.md](docs/running-copy.md) (englanniksi).
+
+**Rajaus:** sivut avataan HTTP-pyynnöillä, ei selaimella. Palvelimella tehdyt sivut ja rajapinnat näkyvät hyvin, mutta
+selaimessa rakentuvasta sivusta (esimerkiksi React ilman palvelinrenderöintiä) näkyy vain tyhjä pohja. Ulkoasua ja
+saavutettavuutta ei tarkisteta.
+
 **Varaa aikaa ja rahaa.** Ensimmäinen koko ajo voi kestää tunteja ja käyttää kymmeniä miljoonia syötetokeneita.
 Kustannuskattoa ei ole, joten aloita `--only`-valinnalla.
 
@@ -115,6 +143,7 @@ vahvistettukin löydös voi olla väärä tai sen korjausehdotus huono.
 ## Lisää
 
 - [AGENTS.md](AGENTS.md): vaatimukset, käyttöönotto vaiheittain, ajaminen ja seuraaminen; kirjoitettu koodausagentille (englanniksi)
+- [docs/running-copy.md](docs/running-copy.md): sovelluksen, tietokannan ja Dockerin asetukset (englanniksi)
 - [docs/design.md](docs/design.md): miten tutkija on rakennettu ja miksi (englanniksi)
 - Kehitys: `npm run check && npm test`
 

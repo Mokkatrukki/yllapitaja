@@ -49,6 +49,7 @@ with your own user rights, so examine only projects whose code you would run any
 | `TUTKIJA_CONTEXT` | The model's context window in tokens, default 131072. |
 | `TUTKIJA_PORT` | The port of the running copy, default 8151. |
 
-More: [AGENTS.md](AGENTS.md) (running, watching, files), [docs/design.md](docs/design.md) (how it works and why).
+More: [AGENTS.md](AGENTS.md) (running, watching, files), [docs/running-copy.md](docs/running-copy.md) (the running copy,
+databases and Docker), [docs/design.md](docs/design.md) (how it works and why).
 
 License: [MIT](LICENSE)

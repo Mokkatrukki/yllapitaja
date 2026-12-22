@@ -53,6 +53,9 @@ code that starts the server), not from memory:
 | `copy.database` | SQLite: `env` (the variable with the path) or `at` (a fixed path). Postgres: `env`, and `container` or `server`. |
 | `copy.login` | `path`, the fields of each form by their `name`, and `check`: a page that answers 200 only after the login. |
 
+**To have the running application examined too, and not only the code, read [docs/running-copy.md](docs/running-copy.md)**:
+what tutkija does by itself, SQLite and Postgres, applications that run in Docker, and test data.
+
 Leave `copy` out when the project has nothing to start, such as a library. An unknown field is an error. When there is no
 `TODO` left, remove `"draft": true`.
 
