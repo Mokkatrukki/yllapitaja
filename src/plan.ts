@@ -8,7 +8,7 @@ import { alike, hashes, type Hashes, type Knowledge, rulesOf, unchanged } from '
 import type { Files } from './safety.ts';
 import type { Target } from './target.ts';
 
-export interface Planned { key: string; lens: string; area: string; files: Hashes }
+export interface Planned { key: string; lens: string; area: string; files: Hashes; /** What a follow-up was given to settle. */ suspicions?: Examined['suspicions'] }
 const CODE = /\.(ts|tsx|js|mjs|cjs|py|ejs|hbs|html|sql|go|rs|php|rb)$/;
 const TESTS = /(^|\/)(tests?|__tests__|e2e|fixtures)\/|\.(test|spec)\.\w+$|\.min\.js$/;
 /** Below this many bytes of code a part is too small for a session of its own. */
@@ -60,6 +60,6 @@ export function followups(all: Examined['suspicions'], found: { title: string; s
   // Those about the same file go together.
   list.sort((a, b) => fileOf(a.sources[0]!).localeCompare(fileOf(b.sources[0]!)));
   const out: Planned[] = [];
-  for (let i = 0; i < list.length; i += 6) out.push({ key: `followup:${i}`, lens: 'followup', files: {}, area: `these suspicions:\n${list.slice(i, i + 6).map((s, n) => `${n + 1}. ${s.what} Not settled because: ${s.why} (${s.sources.join(', ')})`).join('\n')}` });
+  for (let i = 0; i < list.length; i += 6) out.push({ key: `followup:${i}`, lens: 'followup', files: {}, suspicions: list.slice(i, i + 6), area: `these suspicions:\n${list.slice(i, i + 6).map((s, n) => `${n + 1}. ${s.what} Not settled because: ${s.why} (${s.sources.join(', ')})`).join('\n')}` });
   return out;
 }

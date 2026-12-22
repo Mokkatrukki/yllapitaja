@@ -8,6 +8,8 @@ const text = v.pipe(v.string(), v.nonEmpty());
 /** A path inside the project: relative, and it does not climb out. */
 const inner = v.pipe(text, v.check((p) => !isAbsolute(p) && !normalize(p).startsWith('..'), 'must be a path inside the project'));
 const command = v.pipe(v.array(text), v.minLength(1));
+/** What `hide` takes: hidden paths are removed from the copy, so none may be the copy itself or lie outside it. */
+const hidePath = v.pipe(inner, v.check((p) => !['.', './'].includes(normalize(p)), 'must be a path inside the project, not the project itself'));
 const envName = v.pipe(text, v.regex(/^[A-Za-z_]\w*$/, 'must be the name of an environment variable'));
 
 const Sqlite = v.strictObject({
@@ -39,7 +41,7 @@ export const TargetSchema = v.strictObject({
   person: v.optional(text),
   documents: v.optional(v.array(inner), []),
   /** Paths that are removed from the copy and never shown: real data, backups, customer material. */
-  hide: v.optional(v.array(inner), []),
+  hide: v.optional(v.array(hidePath), []),
   /** Documents that are content or history, not a description of the code. */
   notDescribing: v.optional(v.array(inner), []),
   copy: v.optional(v.strictObject({
@@ -55,10 +57,12 @@ export const TargetSchema = v.strictObject({
     login: v.optional(v.strictObject({
       path: v.pipe(text, v.startsWith('/')),
       /** One entry for each form in a row: the fields by name. */
-      steps: v.pipe(v.array(v.record(v.string(), v.string())), v.minLength(1)),
+      steps: v.pipe(v.array(v.pipe(v.record(v.string(), v.string()), v.minEntries(1, 'a form needs at least one field'))), v.minLength(1)),
       /** A page that only a logged in user sees. */
       check: v.pipe(text, v.startsWith('/')),
     })),
+    /** closed: the copy reaches nothing but its database. open: only when its test settings send nothing to anybody. */
+    network: v.optional(v.picklist(['closed', 'open']), 'closed'),
   })),
   /** Files a browser session may upload. */
   fixtures: v.optional(v.array(inner), []),

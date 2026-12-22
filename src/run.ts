@@ -50,6 +50,7 @@ async function main(): Promise<number> {
   if (o.help || (!positionals[0] && !o.resume)) { console.log(USAGE); return o.help ? 0 : 2; }
 
   if (o.set || o.list) {
+    if (!existsSync(resolve(positionals[0]!))) throw new Problem(`there is no folder ${resolve(positionals[0]!)}`);
     const project = realpathSync(positionals[0]!), k = loadKnowledge(project), name = loadTarget(project)?.target.name ?? 'project';
     if (o.set) { const f = setStatus(k, o.set, positionals[1] ?? '', positionals.slice(2).join(' '), new Date().toISOString()); saveKnowledge(project, k); writeDocuments(project, name, k); console.log(`${f.id}: ${f.status}: ${f.title}`); }
     else for (const f of openFindings(k)) console.log(`${f.id} ${f.check?.severity ?? f.severity} ${f.kind} (${f.check?.verdict ?? 'not checked'}): ${f.title} [${f.sources[0]}]`);
@@ -82,8 +83,9 @@ async function main(): Promise<number> {
   }
   dir = realpathSync(dir);
   const log = openLog(dir), run = new Run(dir, state, target, log);
-  // A stopped run leaves no server behind; its data stays, so it can go on.
-  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(s, () => { log(`stopped by ${s}. Go on with: tutkija --resume ${state.id}`); void (run.copy?.stop() ?? Promise.resolve()).finally(() => process.exit(130)); });
+  // A stopped run leaves no server behind; its data stays, so it can go on. Before the data is whole there is nothing
+  // to go on from, so then the database (and its container) goes too.
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(s, () => { log(`stopped by ${s}. Go on with: tutkija --resume ${state.id}`); void (state.ready ? run.copy?.end() ?? Promise.resolve() : run.close(true)).finally(() => process.exit(130)); });
 
   let finished = false;
   try {
@@ -302,6 +304,8 @@ class Run {
       const followed = state.followups!.map((p, i) => ({ p, r: examined[`y${String(i + 1).padStart(2, '0')}-followup`] }));
       k.sessions = k.sessions.filter((s) => s.lens !== 'followup' || !followed.some((f) => f.r));
       for (const { p, r } of followed) if (r) k.sessions.push({ key: p.key, lens: p.lens, area: p.area, at: state.at, commit: state.commit, files: p.files, result: r });
+      // A follow-up that did not finish has settled nothing: what it was given stays as questions.
+      mergeQuestions(k, followed.flatMap(({ p, r }) => (r ? [] : p.suspicions ?? [])).map((s) => ({ question: s.what, settles: s.why, sources: s.sources })));
       mergeQuestions(k, [...followed.flatMap(({ r }) => r?.suspicions ?? []), ...hints.filter((h, i) => h.kind === 'question' || (h.kind === 'fault' && i >= (state.hints ?? 0) && !found.some((f) => alike(f.title, h.what) >= 0.6)))].map((s) => ({ question: s.what, settles: s.why, sources: s.sources })));
       k.runs.push({ id: state.id, at: state.at, commit: state.commit, model: state.model, copyRunning: Boolean(this.copy), sessions: state.plan.map((p) => p.key), skipped: state.skipped ?? [], failed });
       saveKnowledge(state.project, k); writeDocuments(state.project, target.name, k); state.merged = true;
@@ -312,7 +316,7 @@ class Run {
   }
   /** Stops the copy. `clean` also removes it and its data; without it the run can go on later. */
   async close(clean: boolean): Promise<void> {
-    await this.browser?.close().catch(() => undefined); await this.copy?.stop();
+    await this.browser?.close().catch(() => undefined); await this.copy?.end();
     if (!clean) return;
     await this.database?.drop().catch((e) => this.log(`the database of the run was not removed: ${(e as Error).message}`));
     for (const d of ['copy', 'data', 'home']) rmSync(join(this.dir, d), { recursive: true, force: true });

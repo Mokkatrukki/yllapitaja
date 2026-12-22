@@ -2,7 +2,7 @@
 // must hold. The rules are what the examiner tests afterwards.
 import { useInitialData } from '@flue/runtime';
 import * as v from 'valibot';
-import { badSource, DATA_RULE, type Desk, DURABILITY, line, sources, tidySources, useSession } from './session.ts';
+import { badSource, DATA_RULE, type Desk, DURABILITY, line, sources, tidied, useSession } from './session.ts';
 
 export const Understood = v.object({
   job: line('what this part must achieve, for whom, and what goes wrong for them when it fails; at most three sentences'),
@@ -20,7 +20,7 @@ export type Understood = v.InferOutput<typeof Understood>;
 export interface UnderstandTask { area: string; map: string }
 
 const tidy = (u: Understood): Understood => {
-  const t = <T extends { sources: string[] }>(x: T): T => ({ ...x, sources: tidySources(x.sources) });
+  const t = tidied;
   return { ...u, works: u.works.map(t), data: u.data.map(t), rules: u.rules.map(t), careful: u.careful.map(t), questions: u.questions.map(t) };
 };
 

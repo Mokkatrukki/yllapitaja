@@ -3,7 +3,7 @@
 import { statSync } from 'node:fs';
 import * as v from 'valibot';
 import type { Files } from '../safety.ts';
-import { badSource, DATA_RULE, type Desk, DURABILITY, line, sources, tidySources, useSession } from './session.ts';
+import { badSource, DATA_RULE, type Desk, DURABILITY, line, sources, tidied, useSession } from './session.ts';
 
 export const Overview = v.object({
   purpose: line('what the application is for, in two sentences'),
@@ -17,7 +17,7 @@ export const Overview = v.object({
 export type Overview = v.InferOutput<typeof Overview>;
 
 export function tidy(o: Overview): Overview {
-  const t = <T extends { sources: string[] }>(x: T): T => ({ ...x, sources: tidySources(x.sources) });
+  const t = tidied;
   return { ...o, parts: o.parts.map(t), actions: o.actions.map(t), stops: o.stops.map(t), questions: o.questions.map(t) };
 }
 export function badSources(files: Files, o: Overview): string[] {

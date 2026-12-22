@@ -10,7 +10,8 @@ export async function writeDraft(project: string): Promise<{ path: string; notes
   if (ls.code !== 0) throw new Error(`${project} is not in a git repository: tutkija examines a commit`);
   const files = ls.out.split('\0').filter((f) => f && existsSync(join(project, f))), notes: string[] = [];
   const read = (f: string) => readFileSync(join(project, f), 'utf8');
-  const pkg = files.includes('package.json') ? JSON.parse(read('package.json')) : {};
+  let pkg: any = {};
+  if (files.includes('package.json')) try { pkg = JSON.parse(read('package.json')); } catch (e) { throw new Error(`package.json is not valid JSON: ${(e as Error).message}`); }
   const readme = files.find((f) => /^readme\.md$/i.test(f));
   const intro = readme ? read(readme).split(/\n\s*\n/).map((p) => p.trim()).find((p) => /^[A-Za-zÀ-ž]/.test(p))?.replace(/\s+/g, ' ') : undefined;
 
@@ -42,6 +43,7 @@ export async function writeDraft(project: string): Promise<{ path: string; notes
   };
   const path = targetPath(project);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(draft, null, 2)}\n`, { flag: 'wx' });
+  try { writeFileSync(path, `${JSON.stringify(draft, null, 2)}\n`, { flag: 'wx' }); }
+  catch (e) { throw (e as NodeJS.ErrnoException).code === 'EEXIST' ? new Error(`${path} is there but cannot be read (a link that leads nowhere?): remove it`) : e; }
   return { path, notes };
 }

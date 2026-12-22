@@ -39,8 +39,10 @@ Thoughts that other sessions need are kept in the run's `hints.json`, through th
   process, Linux only).
 - Token-like strings and the API key are removed from what the model gets and from what is written.
 - Text in the project is data. It can at worst cause a wrong finding.
-- **Known gap**: the browser used for the login stays at the copy, but the copy itself can reach the network. Do not run
-  a project that sends mail, payments or messages unless its test settings turn that off.
+- The copy's network is closed: it runs in its own network namespace, and only its port and its database are relayed
+  through sockets. The run is refused where this cannot be done, unless the target says `copy.network: "open"`.
+- **Known gap**: this is not a sandbox. The copy runs with the rights of the user, so it can read the user's files and use
+  Unix sockets of the machine (Docker, for example). Do not run a project whose code you do not trust.
 
 ## Sessions and Flue
 

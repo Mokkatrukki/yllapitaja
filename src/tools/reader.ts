@@ -1,5 +1,5 @@
 // The reader's tools. Each can only look: at files of the copy through one path check, at the running copy, at its data.
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import * as v from 'valibot';
 import type { Copy } from '../copy.ts';
@@ -18,6 +18,8 @@ export interface Tool { name: string; description: string; input: v.GenericSchem
 const text = (d: string) => v.pipe(v.string(), v.description(d));
 const tool = <S extends v.GenericSchema<any, any>>(t: { name: string; description: string; input: S; timeoutMs?: number; run(data: v.InferOutput<S>): Promise<string> | string }): Tool => t as unknown as Tool;
 const PAGE = 16_000;
+/** A folder as the model writes it: "./src/", "src" and "." mean what they look like. */
+const folderOf = (f: string | undefined) => (f ?? '').replace(/^\.(\/|$)|^\/|\/+$/g, '');
 
 /** Page text without markup. */
 export const plain = (html: string) => html.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -38,11 +40,13 @@ function readPart(files: Files, path: string, from: number): string {
 export function readerTools(b: Bench): Tool[] {
   const list: Tool[] = [
     tool({ name: 'list_files', description: 'All files of the project with their sizes in bytes.', input: v.object({ folder: v.optional(text('only this folder, for example src')) }), run: (a) => {
-      const all = b.files.list().filter((f) => !a.folder || f.startsWith(`${a.folder.replace(/^\.?\/|\/+$/g, '')}/`));
+      const dir = folderOf(a.folder), all = b.files.list().filter((f) => !dir || f.startsWith(`${dir}/`));
       return cut(all.map((f) => `${f} ${statSync(join(b.files.root, f)).size}`).join('\n') || 'no files there', PAGE);
     } }),
     tool({ name: 'read_file', description: 'Reads a file with line numbers, about 16000 characters at a time.', input: v.object({ path: text('for example src/server.ts'), from: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.description('first line, default 1')), 1) }), run: (a) => readPart(b.files, a.path, a.from) }),
     tool({ name: 'search', description: 'Lines that match a regular expression in the code and documents.', input: v.object({ pattern: text('JavaScript regular expression'), folder: v.optional(text('only this folder, for example src')) }), timeoutMs: 30_000, run: async (a) => {
+      // A folder takes only what is in it: "src" is not also "src-old".
+      const dir = folderOf(a.folder); a = { ...a, folder: dir && existsSync(join(b.files.root, dir)) && statSync(join(b.files.root, dir)).isDirectory() ? `${dir}/` : dir };
       const all = b.files.list().filter((f) => (!a.folder || f.startsWith(a.folder.replace(/^\.?\//, ''))) && !/\.min\.js$|(^|\/)(bun\.lock|package-lock\.json|pnpm-lock\.yaml)$/.test(f) && statSync(join(b.files.root, f)).size < 1_000_000);
       const hits = await inWorker<string[]>({ kind: 'search', root: b.files.root, files: all, pattern: a.pattern });
       return hits.length ? `${hits.length >= 400 ? 'the first 400' : hits.length} lines\n${cut(hits.join('\n'), 7000)}` : 'nothing';
@@ -73,7 +77,7 @@ export function readerTools(b: Bench): Tool[] {
   if (copy && database) {
     const lite = b.target.copy?.database?.type === 'sqlite';
     list.push(tool({ name: 'sql', description: `A read-only SQL query (${lite ? 'SQLite' : 'PostgreSQL'}) to the test database of the running copy. At most 40 rows.`, input: v.object({ query: text(lite ? "SELECT ..., EXPLAIN QUERY PLAN ... or PRAGMA table_info(x). Tables: SELECT name FROM sqlite_master" : 'SELECT ... or EXPLAIN .... Tables: SELECT table_name FROM information_schema.tables') }), timeoutMs: 30_000, run: async (a) => {
-      if (!/^\s*(select|with|explain|pragma\s+(table_info|table_xinfo|index_list|index_info|foreign_key_list))\b/i.test(a.query)) throw new Error('only reading is allowed: start with SELECT, WITH or EXPLAIN');
+      if (!/^\s*(select|with|explain|pragma\s+(table_info|table_xinfo|index_list|index_info|foreign_key_list))\b/i.test(a.query)) throw new Error('only reading is allowed: start with SELECT, WITH, EXPLAIN or PRAGMA table_info, table_xinfo, index_list, index_info, foreign_key_list');
       const r = await database.query(a.query);
       return `${r.rows.length > 40 ? 'more than 40' : r.rows.length} rows, ${Math.round(r.ms)} ms\n${cut(r.rows.slice(0, 40).map((x) => JSON.stringify(x, (_, y) => (typeof y === 'bigint' ? String(y) : y)).slice(0, 600)).join('\n'), 7000)}`;
     } }));

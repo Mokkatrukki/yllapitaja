@@ -59,8 +59,10 @@ class SqliteRun implements RunDatabase {
   async own() {
     if (!existsSync(this.file)) throw new Error('the database of the run is missing');
     const d = new DatabaseSync(this.file, { readOnly: true });
-    try { if ((d.prepare(`SELECT id FROM ${MARK}`).get() as { id: string } | undefined)?.id !== this.place.run) throw new Error('other run'); }
-    catch { throw new Error(`the database ${this.file} was not made by tutkija for this run: refusing to use it`); } finally { d.close(); }
+    let id: string | undefined;
+    // Without the table of the mark the database is not one of tutkija's either.
+    try { id = (d.prepare(`SELECT id FROM ${MARK}`).get() as { id: string } | undefined)?.id; } catch { /* no table */ } finally { d.close(); }
+    if (id !== this.place.run) throw new Error(`the database ${this.file} was not made by tutkija for this run: refusing to use it`);
   }
   async verify(group: number) {
     await this.own();

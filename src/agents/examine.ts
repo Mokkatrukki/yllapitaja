@@ -4,9 +4,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as v from 'valibot';
 import { alike } from '../knowledge/store.ts';
-import type { Files } from '../safety.ts';
+import { type Files, redact } from '../safety.ts';
 import type { Tool } from '../tools/reader.ts';
-import { badSource, DATA_RULE, type Desk, DURABILITY, fileOf, line, sources, tidySources, useSession } from './session.ts';
+import { badSource, DATA_RULE, type Desk, DURABILITY, fileOf, line, sources, tidied, tidySources, useSession } from './session.ts';
 
 export const KINDS = ['bug', 'security', 'slow', 'confusing', 'docs', 'structure', 'library', 'idea'] as const;
 export const SEVERITIES = ['high', 'medium', 'low'] as const;
@@ -46,7 +46,7 @@ export function badReport(files: Files, r: Report): string[] {
   const bad = r.sources.map((s) => badSource(files, s)).filter((x) => x !== undefined);
   if (bad.length) return bad;
   const quote = flat(r.quote.replace(/^\s*\d+\t/, '')).replace(/^[`"']|[`"']$/g, '');
-  return quote.length >= 4 && r.sources.some((s) => flat(readFileSync(files.resolve(fileOf(s)), 'utf8')).includes(quote)) ? [] : [`the quote is not in ${[...new Set(r.sources.map(fileOf))].join(', ')}: read the place again and copy one line exactly`];
+  return quote.length >= 4 && r.sources.some((s) => { const text = readFileSync(files.resolve(fileOf(s)), 'utf8'); /* A session sees the file without its token-like strings. */ return [text, redact(text)].some((t) => flat(t).includes(quote)); }) ? [] : [`the quote is not in ${[...new Set(r.sources.map(fileOf))].join(', ')}: read the place again and copy one line exactly`];
 }
 
 /** A small model often writes the id into the text of a rule, or tells the rule in its own words. */
@@ -71,7 +71,7 @@ export function examineAgent(desk: Desk, budget: number, note: (session: string,
       },
     };
     useSession({ id, desk, budget, result: Examined, extra: [report], accept: (data) => {
-      const t = <T extends { sources: string[] }>(x: T): T => ({ ...x, sources: tidySources(x.sources) }), value = { ...data, rules: withIds(data.rules.map(t), task.rules ?? []), suspicions: data.suspicions.map(t), ...(data.answers ? { answers: data.answers.map(t) } : {}) };
+      const t = tidied, value = { ...data, rules: withIds(data.rules.map(t), task.rules ?? []), suspicions: data.suspicions.map(t), ...(data.answers ? { answers: data.answers.map(t) } : {}) };
       const broken = value.rules.filter((r) => r.holds === 'no').length;
       const missing = (task.rules ?? []).filter((r) => !value.rules.some((x) => x.id === r.id)).map((r) => r.id);
       return { value, problems: [...(missing.length ? [`say for each given rule whether it holds: ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} missing. Put the id in the field id, like {"id": "${missing[0]}", "rule": "...", "holds": "yes", "sources": [...]}. Use "not sure" for what you did not check`] : []), ...(broken && !noted(id) ? ['you say that a rule does not hold, but you have reported nothing: report it with report, or put it in suspicions and correct the rule'] : []), ...new Set([...value.rules, ...value.suspicions, ...(value.answers ?? [])].flatMap((x) => x.sources.map((s) => badSource(desk.files, s))).filter((x) => x !== undefined))] };

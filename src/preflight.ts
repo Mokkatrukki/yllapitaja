@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { delimiter, join } from 'node:path';
 import { portTaken } from './copy.ts';
 import { type ModelConfig, ping } from './model.ts';
+import { cannotClose } from './net.ts';
 import type { Target } from './target.ts';
 
 export interface Check { name: string; ok: boolean; note: string; fix?: string }
@@ -22,6 +23,9 @@ export function checkFlue(): Check {
 }
 export async function checkModel(c: ModelConfig): Promise<Check> {
   if (!c.url || !c.id) return bad('model', 'no model is chosen', 'set TUTKIJA_LLM (an OpenAI-compatible address that ends with /v1) and TUTKIJA_MODEL');
+  if (!URL.canParse(c.url)) return bad('model', 'TUTKIJA_LLM is not an address', 'give an address like http://host:port/v1');
+  // A context window that is not a number would silently switch off the guard of long sessions.
+  if (!(c.window > 0)) return bad('model', 'TUTKIJA_CONTEXT is not a number of tokens', 'give the context window of the model, or unset it');
   if (c.hosted && !c.key) return bad('model', `${new URL(c.url).host} is a hosted model and there is no API key`, 'set TUTKIJA_API_KEY');
   try { return good('model', await ping(c)); } catch (e) {
     const m = (e as Error).message;
@@ -60,12 +64,20 @@ export async function preflight(o: { project: string; target: Target; model: Mod
   if (missing.length) checks.push(bad('documents', `not found: ${missing.join(', ')}`, 'correct documents in maintenance/tutkija.json'));
   if (!target.copy || o.readers) return checks;
 
+  if (target.copy.network === 'closed') {
+    const why = await cannotClose();
+    checks.push(why ? bad('network', `the copy cannot be shut off from the network here: ${why}`, 'when the test settings of the project send nothing to anybody, set copy.network to "open" in maintenance/tutkija.json') : good('network', 'the copy reaches nothing but its own data'));
+  } else checks.push(good('network', 'OPEN: the copy can reach other services, as the target says'));
+
   const commands = checkCommands([...target.copy.setup, target.copy.start]);
   if (commands) checks.push(commands);
   const pkg = join(project, 'package.json');
-  if (existsSync(pkg) && Object.keys(JSON.parse(readFileSync(pkg, 'utf8')).dependencies ?? {}).length)
+  let needs = 0;
+  if (existsSync(pkg)) try { needs = Object.keys(JSON.parse(readFileSync(pkg, 'utf8')).dependencies ?? {}).length; } catch (e) { checks.push(bad('dependencies', `package.json is not valid JSON: ${(e as Error).message}`, `correct ${pkg}`)); }
+  if (needs)
     checks.push(existsSync(join(project, 'node_modules')) ? good('dependencies', 'installed') : bad('dependencies', 'node_modules is missing', `install the dependencies in ${project}`));
-  checks.push((await portTaken(o.port)) ? bad('port', `${o.port} is in use`, 'stop what uses it, or set TUTKIJA_PORT') : good('port', `${o.port} is free`));
+  if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) checks.push(bad('port', 'TUTKIJA_PORT is not a port number', 'give a number from 1 to 65535, or unset it'));
+  else checks.push((await portTaken(o.port)) ? bad('port', `${o.port} is in use`, 'stop what uses it, or set TUTKIJA_PORT (a resumed run keeps the port it started with)') : good('port', `${o.port} is free`));
   const { database, files } = target.copy, needed = [...files.map((f) => f.from), ...target.fixtures, ...(database?.seed ? [database.seed] : [])].filter((f) => !existsSync(join(project, f)));
   if (needed.length) checks.push(bad('files', `not found: ${needed.join(', ')}`, 'make them, or correct maintenance/tutkija.json'));
   if (database?.type === 'postgres' && database.server && !process.env[database.server]) checks.push(bad('database', `the variable ${database.server} is not set`, 'give it a connection string that may create databases'));

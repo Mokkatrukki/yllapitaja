@@ -5,6 +5,7 @@ import { createConnection } from 'node:net';
 import { dirname, join, sep } from 'node:path';
 import type { Browser } from 'playwright';
 import type { RunDatabase } from './data.ts';
+import { Net } from './net.ts';
 import { groupMembers, killGroup, run } from './process.ts';
 import { childEnv, redact, stayHome } from './safety.ts';
 import type { CopyTarget, Target } from './target.ts';
@@ -31,7 +32,9 @@ export async function makeCopy(project: string, target: Target, commit: string, 
   for (const f of ['tutkija.json', 'knowledge.json', 'map.md', 'findings.md']) rmSync(join(copy, 'maintenance', f), { force: true });
   for (const h of target.hide) rmSync(join(copy, h), { recursive: true, force: true });
   // An .env that is in git would be read by the application (Bun does it by itself) and could lead it to real services.
-  for (const f of readdirSync(copy)) if (/^\.env(\.|$)/.test(f)) rmSync(join(copy, f), { force: true });
+  // In every folder. A link to a folder is not followed: it may lead out of the copy.
+  const noEnv = (dir: string): void => { for (const e of readdirSync(dir, { withFileTypes: true })) { const at = join(dir, e.name); if (e.isDirectory()) noEnv(at); else if (/^\.env(\.|$)/.test(e.name)) rmSync(at, { force: true }); } };
+  noEnv(copy);
   if (!target.copy) return;
   const modules = join(project, 'node_modules');
   // A clone where the file system can, so it costs neither time nor room; the copy cannot change the project's own.
@@ -63,8 +66,17 @@ export class Copy {
   readonly jar = new Jar();
   private group: number | undefined;
   private exited = true;
+  private readonly net: Net;
   private readonly o: { dir: string; copy: string; port: number; target: CopyTarget; database: RunDatabase | undefined; started: (pid: number) => void };
-  constructor(o: Copy['o']) { this.o = o; this.origin = `http://localhost:${o.port}`; }
+  constructor(o: Copy['o']) { this.o = o; this.origin = `http://localhost:${o.port}`; this.net = new Net(o.target.network === 'closed', o.port); }
+
+  /** The server of the database, when it is on this machine: the closed network lets the copy reach it. */
+  private databases(): { host: string; port: number }[] {
+    const d = this.o.target.database; if (d?.type !== 'postgres') return [];
+    const u = new URL(this.o.database!.env()[d.env]!);
+    if (this.net.closed && !['localhost', '127.0.0.1', '::1', '[::1]'].includes(u.hostname)) throw new Error('the database server is on another machine: the closed network cannot reach it. Use a container, or set copy.network to "open"');
+    return [{ host: u.hostname.replace(/[[\]]/g, ''), port: Number(u.port || 5432) }];
+  }
 
   private env(): Record<string, string> {
     const home = join(this.o.dir, 'home'); mkdirSync(home, { recursive: true });
@@ -73,7 +85,7 @@ export class Copy {
   }
   async setup(): Promise<void> {
     for (const cmd of this.o.target.setup) {
-      const r = await run(cmd, { cwd: this.o.copy, env: this.env(), timeoutMs: 300_000 });
+      const r = await run(await this.net.wrap(cmd, { serves: false, databases: this.databases() }), { cwd: this.o.copy, env: this.env(), timeoutMs: 300_000 });
       if (r.code !== 0) throw new Error(`setup "${cmd.join(' ')}" failed (${r.code ?? 'timeout'}):\n${redact(r.out.trim().slice(-800))}`);
     }
   }
@@ -81,7 +93,7 @@ export class Copy {
     await this.o.database?.own();
     if (await portTaken(this.o.port)) throw new Error(`port ${this.o.port} is in use`);
     const log = join(this.o.dir, 'server.log'), f = openSync(log, 'a');
-    const [cmd, ...args] = this.o.target.start;
+    const [cmd, ...args] = await this.net.wrap(this.o.target.start, { serves: true, databases: this.databases() });
     const p = spawn(cmd!, args, { cwd: this.o.copy, env: this.env(), stdio: ['ignore', f, f], detached: true });
     closeSync(f);
     this.exited = false; let why = '';
@@ -105,8 +117,11 @@ export class Copy {
     killGroup(g, 'SIGTERM');
     for (let i = 0; i < 50 && !this.exited; i++) await new Promise((d) => setTimeout(d, 100));
     killGroup(g); this.group = undefined;
+    await this.net.shut();
     for (let i = 0; i < 50 && (await portTaken(this.o.port)); i++) await new Promise((d) => setTimeout(d, 100));
   }
+  /** After the last stop: the folder of the closed network goes too. */
+  async end(): Promise<void> { await this.stop(); await this.net.end(); }
   /** Puts the data back to a snapshot and starts again. */
   async reset(snapshot: string): Promise<void> {
     await this.stop(); await this.o.database?.restore(snapshot); await this.start();
@@ -132,7 +147,7 @@ export class Copy {
       await page.goto(this.origin + login.path);
       for (const [i, fields] of login.steps.entries()) {
         let last;
-        for (const [name, value] of Object.entries(fields)) { last = page.locator(`[name="${name}"]`).first(); await last.fill(value).catch(() => { throw new Error(`login, form ${i + 1}: there is no field "${name}" at ${page.url().replace(this.origin, '')}`); }); }
+        for (const [name, value] of Object.entries(fields)) { last = page.locator(`[name="${name.replace(/["\\]/g, '\\$&')}"]`).first(); await last.fill(value).catch(() => { throw new Error(`login, form ${i + 1}: there is no field "${name}" at ${page.url().replace(this.origin, '')}`); }); }
         await Promise.all([page.waitForEvent('framenavigated'), last!.press('Enter')]).catch(() => { throw new Error(`login, form ${i + 1}: nothing happened after Enter`); });
         await page.waitForLoadState('domcontentloaded');
       }

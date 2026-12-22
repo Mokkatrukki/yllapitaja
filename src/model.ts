@@ -8,13 +8,14 @@ export interface ModelConfig { url: string; id: string; key: string | undefined;
 
 /** An address on this machine or in a private network. */
 export function isHome(url: string): boolean {
+  if (!URL.canParse(url)) return false;
   const h = new URL(url).hostname.replace(/^\[|\]$/g, '');
-  return h === 'localhost' || h === '::1' || (isIPv4(h) && /^(127|10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(h)) || /\.(local|koti|lan)$/.test(h);
+  return h === 'localhost' || h === '::1' || (isIPv4(h) && /^(127|10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(h)) || /\.(local|lan|home\.arpa)$/.test(h);
 }
 
 export function modelConfig(env: NodeJS.ProcessEnv = process.env): ModelConfig {
   const url = (env.TUTKIJA_LLM ?? '').replace(/\/+$/, '');
-  return { url, id: env.TUTKIJA_MODEL ?? '', key: env.TUTKIJA_API_KEY || undefined, hosted: !url || !isHome(url), window: Number(env.TUTKIJA_CONTEXT ?? 131_072) };
+  return { url, id: env.TUTKIJA_MODEL ?? '', key: env.TUTKIJA_API_KEY || undefined, hosted: !url || !isHome(url), window: Number(env.TUTKIJA_CONTEXT || 131_072) };
 }
 
 /** A Qwen on a server of one's own: its template has a switch for thinking. Other models use their own default. */

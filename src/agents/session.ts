@@ -17,6 +17,7 @@ export const sources = v.pipe(v.array(v.pipe(v.string(), v.nonEmpty())), v.minLe
 const PLACE = /([^\s:,;()"'`]+):(\d+)(?:-(\d+))?/g;
 /** Sources as plain file:line; a model likes to add names in brackets or to put two in one. */
 export const tidySources = (list: string[]): string[] => [...new Set(list.flatMap((s) => { const m = [...s.matchAll(PLACE)].map((p) => p[0]); return m.length ? m : [s]; }))];
+export const tidied = <T extends { sources: string[] }>(x: T): T => ({ ...x, sources: tidySources(x.sources) });
 export const fileOf = (source: string): string => source.replace(/:\d+(-\d+)?$/, '');
 
 /** What is wrong with a source, or undefined: it must be a visible file with at least that many lines. */
@@ -28,6 +29,9 @@ export function badSource(files: Files, s: string): string | undefined {
     return Number(m[2]) >= 1 && last <= n ? undefined : `${m[1]} has only ${n} lines, not ${last}`;
   } catch { return `there is no file ${m[1]}`; }
 }
+
+/** What a tool says, also when it refuses, without token-like strings. */
+export const shown = async (work: () => Promise<string> | string): Promise<string> => { try { return redact(await work()); } catch (e) { throw new Error(redact((e as Error).message)); } };
 
 const TRIES = 3;
 const repeats = new Map<string, number>();
@@ -59,7 +63,7 @@ export function useSession<S extends v.GenericSchema<any, any>>(o: {
       if (seen > 2) throw new Error('you have done exactly this before: its answer is above. Try something else, or call submit_result.');
       const left = o.budget - n, long = (o.desk.context?.(o.id) ?? 0) > contextLimit(o.desk.model);
       if (long) setFull(true);
-      return `${redact(await t.run(data))}${long ? '\n\n[You have read as much as you can hold: the tools are closed. Call submit_result now with what you know, and say what you did not get to.]' : left <= 0 ? '\n\n[Your budget is used. Call submit_result now with what you know.]' : left <= 5 ? `\n\n[${left} tool calls left]` : ''}`;
+      return `${await shown(() => t.run(data))}${long ? '\n\n[You have read as much as you can hold: the tools are closed. Call submit_result now with what you know, and say what you did not get to.]' : left <= 0 ? '\n\n[Your budget is used. Call submit_result now with what you know.]' : left <= 5 ? `\n\n[${left} tool calls left]` : ''}`;
     },
   });
   const hint: Tool[] = o.desk.hint ? [{
@@ -74,7 +78,7 @@ export function useSession<S extends v.GenericSchema<any, any>>(o: {
       return o.desk.hint!(o.id, h);
     },
   }] : [];
-  for (const t of [...hint, ...(o.extra ?? [])]) useTool({ name: t.name, description: t.description, input: t.input as v.GenericSchema<any, any>, run: async ({ data }: { data: Record<string, unknown> }) => redact(await t.run(data)) });
+  for (const t of [...hint, ...(o.extra ?? [])]) useTool({ name: t.name, description: t.description, input: t.input as v.GenericSchema<any, any>, run: async ({ data }: { data: Record<string, unknown> }) => await shown(() => t.run(data)) });
   useTool({
     name: 'submit_result', description: 'Gives your result and ends the session.', input: o.result,
     async run({ data }) {
